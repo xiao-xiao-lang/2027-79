@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>2027 元旦快乐</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden;}
+  body{
+    font-family:Consolas,"Courier New",monospace;
+    color:#c0c0c0;cursor:default;user-select:none;
+  }
+  #screen{position:fixed;inset:0;background:#000;}
+
+  #log{
+    position:absolute;left:2.5vw;top:3vh;
+    width:95vw;height:94vh;overflow:hidden;
+    font-size:min(3.1vh,2.0vw);
+    line-height:1.34;z-index:2;
+    transition:opacity 1s ease, filter 1s ease;
+  }
+  #logInner{
+    position:absolute;left:0;top:0;width:100%;
+    will-change:transform;
+  }
+  .line{white-space:pre;}
+
+  .c-sys  {color:#b9b9b9;}
+  .c-cmd  {color:#f0f0f0;}
+  .c-file {color:#28e028;}
+  .c-warn {color:#f5cf1e;text-shadow:0 0 10px rgba(245,207,30,.35);}
+  .c-err  {color:#ff3a3a;text-shadow:0 0 10px rgba(255,58,58,.45);}
+  .c-fatal{color:#ff1414;font-weight:bold;text-shadow:0 0 16px rgba(255,20,20,.9);}
+
+  .cur{
+    display:inline-block;width:.55em;height:1.0em;background:#28e028;
+    vertical-align:-.12em;margin-left:.12em;
+    animation:blink 1s steps(1) infinite;
+  }
+  @keyframes blink{0%,49%{opacity:1;}50%,100%{opacity:0;}}
+
+  #artLayer{position:absolute;inset:0;z-index:3;pointer-events:none;}
+  #fx{position:absolute;inset:0;z-index:4;pointer-events:none;}
+
+  #alarm{
+    position:absolute;inset:0;z-index:6;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:3.5vh;opacity:0;pointer-events:none;
+    transition:opacity .45s ease;color:#ff2020;
+  }
+  #alarm.show{opacity:1;}
+  #alarm .tri{
+    width:min(34vh,26vw);height:min(34vh,26vw);
+    filter:drop-shadow(0 0 28px rgba(255,0,0,.9));
+    animation:pulse 1.05s ease-in-out infinite;
+  }
+  @keyframes pulse{
+    0%,100%{transform:scale(1);opacity:1;}
+    50%{transform:scale(1.06);opacity:.72;}
+  }
+  #alarm .gib{
+    font-size:min(3.2vh,2.2vw);line-height:1.5;
+    letter-spacing:.12em;color:#ff6060;text-align:center;
+    text-shadow:0 0 16px rgba(255,0,0,.8);
+  }
+  #alarm .gib div{opacity:0;transition:opacity .25s;}
+  #alarm .gib div.show{opacity:1;}
+
+  #soundHint{
+    position:fixed;right:1.6vw;bottom:1.6vh;z-index:300;
+    font-size:min(2.1vh,1.5vw);color:#57d957;letter-spacing:.08em;
+    background:rgba(0,35,0,.65);padding:.6em 1.1em;border:1px solid #2f6f2f;
+    border-radius:.4em;transition:opacity .6s;pointer-events:none;
+    animation:hintPulse 1.6s ease-in-out infinite;
+  }
+  #soundHint.hide{opacity:0;}
+  @keyframes hintPulse{0%,100%{opacity:.9;}50%{opacity:.42;}}
+</style>
+</head>
+<body>
+
+<div id="screen">
+  <div id="log"><div id="logInner"></div></div>
+  <canvas id="artLayer"></canvas>
+  <canvas id="fx"></canvas>
+
+  <div id="alarm">
+    <svg class="tri" viewBox="0 0 120 112">
+      <polygon points="60,7 114,103 6,103" fill="none"
+               stroke="currentColor" stroke-width="7" stroke-linejoin="round"/>
+      <rect x="54.5" y="38" width="11" height="34" rx="2.5" fill="currentColor"/>
+      <circle cx="60" cy="87" r="6" fill="currentColor"/>
+    </svg>
+    <div class="gib"></div>
+  </div>
+</div>
+
+<div id="soundHint">轻触屏幕启用声音</div>
+
+<script>
+(function(){
+'use strict';
+
+/* ============================================================
+   基础工具
+============================================================ */
+var logEl     = document.getElementById('log');
+var logInner  = document.getElementById('logInner');
+var alarmEl   = document.getElementById('alarm');
+var artCanvas = document.getElementById('artLayer');
+var actx      = artCanvas.getContext('2d');
+var canvas    = document.getElementById('fx');
+var ctx       = canvas.getContext('2d');
+var soundHint = document.getElementById('soundHint');
+
+function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+function rand(a,b){ return a + Math.random()*(b-a); }
+function randInt(a,b){ return Math.floor(rand(a,b+1)); }
+function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
+function shuffle(a){
+  var b = a.slice();
+  for(var i=b.length-1;i>0;i--){
+    var j = Math.floor(Math.random()*(i+1));
+    var t = b[i]; b[i]=b[j]; b[j]=t;
+  }
+  return b;
+}
+
+/* ============================================================
+   画布与尺寸
+============================================================ */
+var W=0, H=0, DPR=1, fontPx=20;
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+
+  canvas.width  = Math.floor(W*DPR);
+  canvas.height = Math.floor(H*DPR);
+  canvas.style.width  = W+'px';
+  canvas.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+
+  artCanvas.width  = Math.floor(W*DPR);
+  artCanvas.height = Math.floor(H*DPR);
+  artCanvas.style.width  = W+'px';
+  artCanvas.style.height = H+'px';
+  actx.setTransform(DPR,0,0,DPR,0,0);
+  actx.clearRect(0,0,W,H);
+
+  fontPx = Math.max(15, Math.min(26, W*0.0115));
+}
+resize();
+
+var rsT = null;
+window.addEventListener('resize', function(){
+  if(rsT) clearTimeout(rsT);
+  rsT = setTimeout(resize, 180);
+});
+
+/* ============================================================
+   音频引擎
+============================================================ */
+var AC = null;
+var noiseBuf = null;
+var audioLive = false;
+var resumeTimer = null;
+
+function audioInit(){
+  if(AC) return;
+  var Ctx = window.AudioContext || window.webkitAudioContext;
+  if(!Ctx) return;
+  try { AC = new Ctx(); } catch(e){ AC = null; }
+}
+function tryResume(){
+  if(!AC) return;
+  if(AC.state === 'running'){ markAudioLive(); return; }
+  try{
+    var p = AC.resume();
+    if(p && p.then) p.then(markAudioLive).catch(function(){});
+  }catch(e){}
+}
+function markAudioLive(){
+  if(audioLive) return;
+  audioLive = true;
+  if(soundHint) soundHint.classList.add('hide');
+  if(resumeTimer){ clearInterval(resumeTimer); resumeTimer = null; }
+}
+
+audioInit();
+['pointerdown','pointerup','touchstart','touchend','click','keydown','wheel'].forEach(function(ev){
+  window.addEventListener(ev, tryResume, {passive:true, capture:true});
+});
+resumeTimer = setInterval(tryResume, 350);
+
+function isLive(){ return AC && AC.state === 'running'; }
+
+function getNoiseBuf(){
+  if(!AC) return null;
+  if(!noiseBuf){
+    var len = Math.floor(AC.sampleRate * 1.5);
+    noiseBuf = AC.createBuffer(1, len, AC.sampleRate);
+    var d = noiseBuf.getChannelData(0);
+    for(var i=0;i<len;i++) d[i] = Math.random()*2-1;
+  }
+  return noiseBuf;
+}
+
+function tone(opt){
+  if(!isLive()) return;
+  var freq = opt.freq || 440;
+  var dur  = opt.dur  || 0.15;
+  var type = opt.type || 'square';
+  var vol  = opt.vol  == null ? 0.1 : opt.vol;
+  var when = opt.when || 0;
+  var to   = opt.to   || null;
+  var t = AC.currentTime + when;
+  var o = AC.createOscillator();
+  var g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(Math.max(1,freq), t);
+  if(to) o.frequency.exponentialRampToValueAtTime(Math.max(1,to), t+dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002,vol), t+Math.min(0.02,dur*0.3));
+  g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  o.connect(g); g.connect(AC.destination);
+  o.start(t); o.stop(t+dur+0.06);
+}
+
+function noiseHit(opt){
+  if(!isLive()) return;
+  opt = opt || {};
+  var dur  = opt.dur  || 0.5;
+  var vol  = opt.vol  == null ? 0.2 : opt.vol;
+  var when = opt.when || 0;
+  var lp   = opt.lp   || 2000;
+  var lpTo = opt.lpTo || 200;
+  var t = AC.currentTime + when;
+  var src = AC.createBufferSource();
+  src.buffer = getNoiseBuf();
+  var f = AC.createBiquadFilter();
+  var g = AC.createGain();
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(lp, t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(50,lpTo), t+dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  src.connect(f); f.connect(g); g.connect(AC.destination);
+  src.start(t); src.stop(t+dur+0.05);
+}
+
+function drone(opt){
+  if(!isLive()) return null;
+  opt = opt || {};
+  var freq = opt.freq || 55;
+  var vol  = opt.vol  == null ? 0.03 : opt.vol;
+  var dur  = opt.dur  || 10;
+  var type = opt.type || 'sawtooth';
+  var lp   = opt.lp   || 240;
+  var t = AC.currentTime;
+  var o = AC.createOscillator();
+  var g = AC.createGain();
+  var f = AC.createBiquadFilter();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(lp, t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t+0.7);
+  g.gain.setValueAtTime(vol, t+dur*0.7);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  o.connect(f); f.connect(g); g.connect(AC.destination);
+  o.start(t); o.stop(t+dur+0.1);
+  return { stop: function(){
+    try{
+      var n = AC.currentTime;
+      g.gain.cancelScheduledValues(n);
+      g.gain.setValueAtTime(g.gain.value || 0.0001, n);
+      g.gain.exponentialRampToValueAtTime(0.0001, n+0.15);
+      o.stop(n+0.25);
+    }catch(e){}
+  }};
+}
+
+/* ---------------- 各阶段音乐 ---------------- */
+var stormTimer=null, alarmTimer=null, stormDrone=null, droneA=null;
+var scanTimeouts = [];
+var greenTimer = null, greenActive = false;
+var vastTimer = null, vastNodes = [];
+
+function musicScan(){
+  droneA = drone({freq:55,  vol:0.040, dur:10, type:'sawtooth', lp:200});
+  drone({freq:82.4, vol:0.018, dur:10, type:'sine'});
+  var beeps = [350, 1700, 3050];
+  beeps.forEach(function(d){
+    var id = setTimeout(function(){
+      if(!isLive()) return;
+      tone({freq:523.25, dur:0.16, type:'sine', vol:0.055});
+      tone({freq:783.99, dur:0.12, type:'sine', vol:0.028, when:0.10});
+    }, d);
+    scanTimeouts.push(id);
+  });
+}
+
+function musicGreenOutput(){
+  stopGreenOutput();
+  greenActive = true;
+  (function loop(){
+    if(!greenActive) return;
+    if(isLive()){
+      tone({freq: rand(900,1800), dur:0.035, type:'square', vol:0.024});
+      if(Math.random() < 0.32){
+        tone({freq: rand(220,420), dur:0.05, type:'triangle', vol:0.012});
+      }
+    }
+    greenTimer = setTimeout(loop, rand(90, 160));
+  })();
+}
+function stopGreenOutput(){
+  greenActive = false;
+  if(greenTimer){ clearTimeout(greenTimer); greenTimer = null; }
+}
+
+function stopScan(){
+  scanTimeouts.forEach(function(id){ clearTimeout(id); });
+  scanTimeouts = [];
+  stopGreenOutput();
+  if(droneA){ droneA.stop(); droneA = null; }
+}
+
+function musicStorm(){
+  if(stormDrone){ stormDrone.stop(); stormDrone = null; }
+  stormDrone = drone({freq:41, vol:0.05, dur:20, type:'sawtooth', lp:180});
+  if(stormTimer) clearInterval(stormTimer);
+  stormTimer = setInterval(function(){
+    var f = pick([880,990,740,660,1180]);
+    tone({freq:f, dur:0.08, type:'square', vol:0.062});
+  }, 110);
+}
+function stopStorm(){
+  if(stormTimer){ clearInterval(stormTimer); stormTimer = null; }
+  if(stormDrone){ stormDrone.stop(); stormDrone = null; }
+}
+
+function musicAlarm(){
+  drone({freq:33, vol:0.07, dur:12, type:'sawtooth', lp:140});
+  if(alarmTimer) clearInterval(alarmTimer);
+  alarmTimer = setInterval(function(){
+    tone({freq:120, dur:0.55, type:'sawtooth', vol:0.05, to:70});
+    tone({freq:58,  dur:0.70, type:'sine',     vol:0.13});
+  }, 900);
+}
+function stopAlarm(){
+  if(alarmTimer){ clearInterval(alarmTimer); alarmTimer = null; }
+}
+
+function musicTransition(){
+  if(!isLive()) return;
+  var t = AC.currentTime;
+  var o = AC.createOscillator();
+  var g = AC.createGain();
+  var f = AC.createBiquadFilter();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(60, t);
+  o.frequency.exponentialRampToValueAtTime(2200, t+1.5);
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(300, t);
+  f.frequency.exponentialRampToValueAtTime(8000, t+1.5);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.10, t+1.1);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+1.9);
+  o.connect(f); f.connect(g); g.connect(AC.destination);
+  o.start(t); o.stop(t+2.0);
+
+  setTimeout(function(){
+    noiseHit({dur:0.9, vol:0.22, lp:3000, lpTo:120});
+    tone({freq:65, dur:0.9, type:'sine', vol:0.20, to:32});
+  }, 1450);
+}
+
+function boomSound(){
+  if(!isLive()) return;
+  noiseHit({dur:0.55, vol:0.13, lp:1800, lpTo:180});
+  tone({freq:90, dur:0.40, type:'sine', vol:0.10, to:40});
+}
+
+/* 1.mp3 鸟飞音频 */
+var birdAudio = null;
+var birdAudioPlaying = false;
+var birdFadeTimer = null;
+
+function startBirdAudio(){
+  if(!birdAudio){
+    birdAudio = new Audio('1.mp3');
+    birdAudio.loop = true;
+  }
+  if(birdFadeTimer){ clearInterval(birdFadeTimer); birdFadeTimer = null; }
+  try { birdAudio.currentTime = 0; } catch(e){}
+  birdAudio.volume = 0;
+  birdAudioPlaying = true;
+  var p = birdAudio.play();
+  if(p && p.catch) p.catch(function(){});
+  var v = 0;
+  birdFadeTimer = setInterval(function(){
+    if(!birdAudioPlaying){
+      clearInterval(birdFadeTimer);
+      birdFadeTimer = null;
+      return;
+    }
+    v += 0.02;
+    if(v >= 0.6){ v = 0.6; clearInterval(birdFadeTimer); birdFadeTimer = null; }
+    birdAudio.volume = v;
+  }, 100);
+}
+
+function stopBirdAudio(fadeMs){
+  if(!birdAudio) return;
+  birdAudioPlaying = false;
+  if(birdFadeTimer){ clearInterval(birdFadeTimer); birdFadeTimer = null; }
+  var startVol = birdAudio.volume;
+  var steps = 20;
+  var stepMs = (fadeMs || 1500) / steps;
+  var i = 0;
+  var fade = setInterval(function(){
+    i++;
+    var vol = startVol * (1 - i/steps);
+    if(vol <= 0){
+      vol = 0;
+      clearInterval(fade);
+      try{ birdAudio.pause(); birdAudio.currentTime = 0; }catch(e){}
+    }
+    birdAudio.volume = Math.max(0, vol);
+  }, stepMs);
+}
+
+/* ============================================================
+   文本输出引擎
+============================================================ */
+var MAX_LINES = 460;
+var lineEls = [];
+
+var scrollPending = false;
+function requestScroll(){
+  if(scrollPending) return;
+  scrollPending = true;
+  requestAnimationFrame(function(){
+    scrollPending = false;
+    var h = logInner.scrollHeight;
+    var ch = logEl.clientHeight;
+    var y = Math.max(0, h - ch);
+    logInner.style.transform = 'translateY(' + (-y) + 'px)';
+  });
+}
+
+function animParams(cls){
+  var s;
+  if(cls && cls.indexOf('c-fatal') >= 0){
+    s = Math.random() < 0.5 ? -1 : 1;
+    return { dx: s*rand(100,140), dy: rand(-5,5), sc: rand(1.06,1.10), ro: s*rand(2,4),
+             bl: 2.6, du: rand(0.34,0.44), ease: 'cubic-bezier(.12,1.2,.3,1)' };
+  }
+  if(cls && cls.indexOf('c-err') >= 0){
+    s = Math.random() < 0.5 ? -1 : 1;
+    return { dx: s*rand(80,120), dy: rand(-4,4), sc: rand(1.04,1.08), ro: s*rand(1.5,3),
+             bl: 2.0, du: rand(0.30,0.40), ease: 'cubic-bezier(.14,1.1,.35,1)' };
+  }
+  if(cls && cls.indexOf('c-file') >= 0){
+    return { dx: -rand(14,38), dy: rand(0,2), sc: 1, ro: 0,
+             bl: 0.6, du: rand(0.09,0.13), ease: 'cubic-bezier(.2,.7,.3,1)' };
+  }
+  s = Math.random() < 0.5 ? -1 : 1;
+  return { dx: s*rand(55,90), dy: rand(-3,3), sc: rand(0.96,1.02), ro: s*rand(0.8,2),
+           bl: 1.2, du: rand(0.24,0.32), ease: 'cubic-bezier(.16,1,.3,1)' };
+}
+
+function addLine(text, cls, opt){
+  opt = opt || {};
+  var el = document.createElement('div');
+  el.className = 'line' + (cls ? ' ' + cls : '');
+  el.textContent = (text === '' || text == null) ? '\u00A0' : text;
+
+  logInner.appendChild(el);
+  lineEls.push(el);
+
+  while(lineEls.length > MAX_LINES){
+    var old = lineEls.shift();
+    if(old && old.parentNode) old.parentNode.removeChild(old);
+  }
+
+  if(opt.anim !== false){
+    var p = animParams(cls || '');
+    if(opt.dx != null) p.dx = opt.dx;
+    if(opt.dy != null) p.dy = opt.dy;
+    if(opt.sc != null) p.sc = opt.sc;
+    if(opt.ro != null) p.ro = opt.ro;
+    if(opt.bl != null) p.bl = opt.bl;
+    if(opt.du != null) p.du = opt.du;
+
+    el.style.opacity = '0';
+    try{
+      var anim = el.animate([
+        { transform: 'translate(' + p.dx + 'px,' + p.dy + 'px) scale(' + p.sc + ') rotate(' + p.ro + 'deg)',
+          opacity: 0, filter: 'blur(' + p.bl + 'px)' },
+        { transform: 'translate(0,0) scale(1) rotate(0deg)',
+          opacity: 1, filter: 'blur(0px)' }
+      ], { duration: p.du*1000, easing: p.ease, fill: 'forwards' });
+      anim.onfinish = function(){
+        el.style.opacity = '1';
+        el.style.filter = 'none';
+        try{ anim.cancel(); }catch(e){}
+      };
+    }catch(e){
+      el.style.opacity = '1';
+    }
+  } else {
+    el.style.opacity = '1';
+  }
+
+  requestScroll();
+  return el;
+}
+
+function typeLine(text, cls, speed){
+  speed = speed || 25;
+  return new Promise(function(resolve){
+    var el = addLine('', cls, {anim:false});
+    var i = 1;
+    (function step(){
+      if(i > text.length){ requestScroll(); resolve(el); return; }
+      el.textContent = text.slice(0,i);
+      i++;
+      requestScroll();
+      setTimeout(step, speed);
+    })();
+  });
+}
+
+/* ============================================================
+   字符池：全部取自警告与报错文本
+============================================================ */
+var WARNINGS = [
+  'WARNING: [W-0x01F4] Volume Shadow Copy provider timed out (30000 ms)',
+  'WARNING: [W-0x02A1] Checksum mismatch at sector 0x00AF3E (0x7C1D)',
+  'WARNING: [W-0x0311] IRP stack overflow in ntfs.sys @ 0xFFFFF8021C4A3B70',
+  'WARNING: [W-0x0412] Disk queue length 128 exceeded on Harddisk0\\DR0',
+  'WARNING: [W-0x0503] Page file fragmentation at 87% - degraded',
+  'WARNING: [W-0x0637] Registry hive transaction log replay pending (3)',
+  'WARNING: [W-0x0708] SMART 0x05 Reallocated_Sector_Ct raw value = 2148',
+  'WARNING: [W-0x08A2] Driver signature revoked: oem12.inf',
+  'WARNING: [W-0x0913] Pool allocation latency 1284 ms (tag MmSt)',
+  'WARNING: [W-0x0A44] CPU core #3 temperature threshold reached (94C)',
+  'WARNING: [W-0x0B55] NTFS journal wrap-around on C: (0x80070514)',
+  'WARNING: [W-0x0C66] Dirty bit set on volume D: after unexpected shutdown',
+  'WARNING: [W-0x0D77] WmiPrvSE.exe unresponsive for 12 s',
+  'WARNING: [W-0x0E88] Access denied C:\\$Recycle.Bin\\S-1-5-21 (0x80070005)',
+  'WARNING: [W-0x0F99] Sector remap table 92% full - no spares left',
+  'WARNING: [W-0x10AA] SMB client failed to negotiate dialect 3.1.1',
+  'WARNING: [W-0x11BB] Group Policy refresh delayed (120 s) - retrying',
+  'WARNING: [W-0x12CC] Kernel-PnP device enumeration timeout on PCI\\VEN_8086',
+  'WARNING: [W-0x13DD] ACPI thermal zone _TZ_.TZ01 trip point exceeded',
+  'WARNING: [W-0x14EE] BitLocker key protector TPM 2.0 unavailable',
+  'WARNING: [W-0x15FF] Disk write cache flush failure - data may be lost',
+  'WARNING: [W-0x1610] Windows Update component store corruption detected',
+  'WARNING: [W-0x1711] Superfetch cache rebuild required after crash',
+  'WARNING: [W-0x1812] Ntfs!NtfsReadSectors failed with STATUS_CRC_ERROR',
+  'WARNING: [W-0x1913] Video memory allocation failed for DWM (0x887A0005)',
+  'WARNING: [W-0x1A14] USB hub port reset storm on Root Hub 0',
+  'WARNING: [W-0x1B15] StorPort reset on adapter 0 - recovery pending',
+  'WARNING: [W-0x1C16] WHEA corrected machine check (MCA bank 5)',
+  'WARNING: [W-0x1D17] Time service drift exceeds 5000 ms',
+  'WARNING: [W-0x1E18] Event log wrap - 1048576 records archived'
+];
+
+var ERRORS = [
+  'ERROR: [E-0x1001] Mount failed \\\\?\\Volume{9f2c4b17} STATUS_FILE_CORRUPT',
+  'ERROR: [E-0x1102] Memory parity error at 0x000000003F2A1C40',
+  'ERROR: [E-0x1203] BugCheck 0x0000007B INACCESSIBLE_BOOT_DEVICE',
+  'FATAL: [E-0x1FFF] Exception 0xC000021A at ntdll.dll+0x0009C3F',
+  'ERROR: [E-0x1304] Read failure Harddisk0\\DR0 - retry 3/3 exhausted',
+  'ERROR: [E-0x1405] Cannot load \\SystemRoot\\System32\\drivers\\disk.sys',
+  'ERROR: [E-0x1506] Heap corruption detected in winlogon.exe (PID 712)',
+  'CRITICAL: [E-0x1607] I/O subsystem halted - no responsive disk',
+  'ERROR: [E-0x1708] Volume C: forced read-only by NTFS after fatal I/O',
+  'ERROR: [E-0x1809] nt!KeBugCheckEx -> nt!MiPageFault -> nt!KiTrap0E',
+  'ERROR: [E-0x190A] System restore point creation failed (0x800423F4)',
+  'FATAL: [E-0x1A0B] Memory dump written to C:\\Windows\\MEMORY.DMP',
+  'ERROR: [E-0x1B0C] Service Winmgmt terminated unexpectedly (1067)',
+  'ERROR: [E-0x1C0D] File system structure corrupted - CHKDSK required',
+  'ERROR: [E-0x1E0F] Kernel-Power event 41: unexpected shutdown recorded',
+  'FATAL: [E-0x1D0E] SYSTEM HALTED - CONTACT YOUR ADMINISTRATOR',
+  'ERROR: [E-0x2001] STATUS_DEVICE_DATA_ERROR on Harddisk0\\DR0',
+  'ERROR: [E-0x2102] Kernel memory pool exhaustion (NonPagedPool)',
+  'ERROR: [E-0x2203] ACPI BIOS error 0xA5 - embedded controller timeout',
+  'ERROR: [E-0x2304] Disk 0 has bad sectors - SMART failure predicted',
+  'FATAL: [E-0x2405] Stop 0x000000EF CRITICAL_PROCESS_DIED',
+  'ERROR: [E-0x2506] SMB2 encryption key rotation failed (0xC0000242)',
+  'ERROR: [E-0x2607] TPM 2.0 self-test failed - BitLocker recovery needed',
+  'ERROR: [E-0x2708] WHEA fatal hardware error (PCIe root port AER)',
+  'CRITICAL: [E-0x2809] PCIe link training failure on slot 3',
+  'ERROR: [E-0x290A] Registry hive SYSTEM unload failed (0xC0000218)',
+  'ERROR: [E-0x2A0B] Boot configuration data store corrupted',
+  'FATAL: [E-0x2B0C] Unhandled kernel exception in dxgkrnl.sys',
+  'ERROR: [E-0x2C0D] Network driver ndis.sys reset due to hang',
+  'ERROR: [E-0x2D0E] Volume shadow copy service failed to start',
+  'CRITICAL: [E-0x2E0F] System process terminated - dump initiated',
+  'ERROR: [E-0x2F10] File record segment 0x1A2B is unreadable',
+  'FATAL: [E-0x3011] Kernel panic: KMODE_EXCEPTION_NOT_HANDLED'
+];
+
+var CHAR_POOL = (function(){
+  var set = {}, arr = [];
+  (WARNINGS.concat(ERRORS)).join('').split('').forEach(function(c){
+    if(c === ' ' || c === '\u00A0' || c === '\t') return;
+    if(!set[c]){ set[c] = 1; arr.push(c); }
+  });
+  return arr;
+})();
+
+var HEAVY_SET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#@%&*$'.split('');
+var HEAVY_CHARS = CHAR_POOL.filter(function(c){ return HEAVY_SET.indexOf(c) >= 0; });
+if(HEAVY_CHARS.length < 5) HEAVY_CHARS = CHAR_POOL;
+
+var ULTRA_SET = 'MWNBDHKRE%$8'.split('');
+var ULTRA_CHARS = CHAR_POOL.filter(function(c){ return ULTRA_SET.indexOf(c) >= 0; });
+if(ULTRA_CHARS.length < 6) ULTRA_CHARS = HEAVY_CHARS;
+
+function pickHeavyChar(){
+  if(ULTRA_CHARS.length > 0 && Math.random() < 0.72) return pick(ULTRA_CHARS);
+  return pick(HEAVY_CHARS);
+}
+
+var IDIOMS = [
+  '金榜题名','学业有成','前程似锦','鹏程万里','马到成功','心想事成',
+  '万事如意','一帆风顺','步步高升','大展宏图','才思敏捷','出类拔萃',
+  '蟾宫折桂','旗开得胜','蒸蒸日上','意气风发','风华正茂','朝气蓬勃',
+  '乘风破浪','勇往直前','未来可期','繁花似锦','岁岁平安','阖家幸福',
+  '厚积薄发','一鸣惊人','勇攀高峰','所向披靡','名列前茅','自强不息'
+];
+
+/* ============================================================
+   DIR 扫描
+============================================================ */
+var SYS_DIRS = [
+  'C:\\Windows\\System32\\',
+  'C:\\Windows\\System32\\drivers\\',
+  'C:\\Windows\\System32\\config\\',
+  'C:\\Windows\\SysWOW64\\',
+  'C:\\Windows\\WinSxS\\',
+  'C:\\Windows\\Fonts\\',
+  'C:\\Windows\\assembly\\',
+  'C:\\Program Files\\Common Files\\microsoft shared\\',
+  'C:\\Program Files\\Windows NT\\Accessories\\',
+  'C:\\ProgramData\\Microsoft\\Windows\\',
+  'C:\\Users\\Admin\\AppData\\Local\\Microsoft\\',
+  'C:\\Users\\Admin\\AppData\\Roaming\\',
+  'C:\\Windows\\System32\\DriverStore\\FileRepository\\',
+  'C:\\Windows\\servicing\\Packages\\',
+  'C:\\Windows\\SoftwareDistribution\\Download\\'
+];
+
+var DLLS = ['ntdll.dll','kernel32.dll','kernelbase.dll','user32.dll','gdi32.dll',
+  'gdi32full.dll','advapi32.dll','msvcrt.dll','shell32.dll','ole32.dll',
+  'comctl32.dll','ws2_32.dll','crypt32.dll','sechost.dll','rpcrt4.dll',
+  'setupapi.dll','ucrtbase.dll','msvcp_win.dll','bcrypt.dll','win32u.dll',
+  'shcore.dll','dwmapi.dll','uxtheme.dll','imm32.dll','winmm.dll','version.dll',
+  'oleaut32.dll','psapi.dll','powrprof.dll','profapi.dll','cfgmgr32.dll',
+  'sspicli.dll','wintrust.dll','mswsock.dll','dnsapi.dll','iphlpapi.dll',
+  'netapi32.dll','userenv.dll','npmproxy.dll'];
+
+var EXES = ['svchost.exe','explorer.exe','lsass.exe','services.exe','winlogon.exe',
+  'csrss.exe','smss.exe','wininit.exe','taskhostw.exe','dllhost.exe',
+  'RuntimeBroker.exe','SearchIndexer.exe','conhost.exe','fontdrvhost.exe','spoolsv.exe'];
+
+var SYSFILES = ['ntoskrnl.exe','hal.dll','bootmgr','winload.exe','ci.dll','clfs.sys',
+  'ntfs.sys','volsnap.sys','disk.sys','partmgr.sys','storport.sys','tcpip.sys',
+  'ndis.sys','http.sys','afd.sys','fltmgr.sys','wdf01000.sys','dxgkrnl.sys','usbhub.sys'];
+
+function makePathPool(n){
+  var pool = {}, list = [];
+  var guard = 0;
+  while(list.length < n && guard < n*40){
+    guard++;
+    var p, t = Math.random();
+    if(t < 0.45){
+      p = pick(SYS_DIRS) + pick(DLLS);
+    } else if(t < 0.70){
+      p = 'C:\\Windows\\System32\\' + pick(EXES);
+    } else if(t < 0.85){
+      p = 'C:\\Windows\\System32\\drivers\\' + pick(SYSFILES);
+    } else if(t < 0.95){
+      p = pick(SYS_DIRS) + 'mc_' + Math.random().toString(16).slice(2,6) + '.' + pick(['mui','dat','log','tmp']);
+    } else {
+      p = 'C:\\' + Math.random().toString(16).slice(2,10).toUpperCase() + '\\' + Math.random().toString(16).slice(2,8) + '.tmp';
+    }
+    if(!pool[p]){ pool[p] = 1; list.push(p); }
+  }
+  return list;
+}
+
+async function phaseDir(){
+  addLine('Microsoft Windows [Version 10.0.22631.4169]', 'c-sys', {anim:false});
+  addLine('(c) Microsoft Corporation. All rights reserved.', 'c-sys', {anim:false});
+  addLine('', 'c-sys', {anim:false});
+  await sleep(420);
+
+  var cmdEl = await typeLine('C:\\Users\\Admin>dir C:\\ /s /b /a', 'c-cmd', 16);
+
+  var curEl = document.createElement('span');
+  curEl.className = 'cur';
+  cmdEl.appendChild(curEl);
+  requestScroll();
+
+  await sleep(1800);
+  if(curEl.parentNode) curEl.parentNode.removeChild(curEl);
+  await sleep(150);
+
+  addLine('', null, {anim:false});
+  await sleep(260);
+
+  musicGreenOutput();
+
+  var pool = makePathPool(145);
+  for(var i=0;i<pool.length;i++){
+    var d;
+    if(i < 40)       d = rand(8, 14);
+    else if(i < 110) d = rand(10, 19);
+    else             d = rand(15, 28);
+    if(i % 23 === 0) d += rand(25, 60);
+
+    addLine(pool[i], 'c-file');
+    await sleep(d);
+  }
+
+  stopGreenOutput();
+
+  await sleep(220);
+  addLine('', null, {anim:false});
+  addLine('     Total Files Listed:', 'c-sys', {anim:false});
+  addLine('            28471 File(s)  18,463,271,882 bytes', 'c-sys', {anim:false});
+  addLine('            10331 Dir(s)   4,921,773,604,864 bytes free', 'c-sys', {anim:false});
+  await sleep(140);
+  addLine('', null, {anim:false});
+  addLine('C:\\Users\\Admin>_', 'c-cmd', {anim:false});
+}
+
+/* ============================================================
+   警告 / 报错 涌现
+============================================================ */
+async function phaseStorm(){
+  var warnList = shuffle(WARNINGS);
+  var errList  = shuffle(ERRORS);
+  var seq = [];
+  var wi = 0, ei = 0;
+
+  var BASE = 110;
+  var firstBatch = Math.round(BASE * 3/4);
+  var secondBatch = Math.round(BASE * 2/4);
+  var total = firstBatch + secondBatch;
+
+  for(var i=0;i<total;i++){
+    var wantErr = Math.random() < (0.28 + i*0.006);
+    if(wantErr && ei < errList.length){
+      seq.push({t: errList[ei++], c: 'c-err'});
+    } else if(wi < warnList.length){
+      seq.push({t: warnList[wi++], c: 'c-warn'});
+    } else if(ei < errList.length){
+      seq.push({t: errList[ei++], c: 'c-err'});
+    } else {
+      if(Math.random() < 0.5) seq.push({t: pick(WARNINGS), c: 'c-warn'});
+      else                    seq.push({t: pick(ERRORS),  c: 'c-err'});
+    }
+  }
+
+  for(var k=0;k<seq.length;k++){
+    if(k === firstBatch){
+      stopStorm();
+      addLine('', null, {anim:false});
+      addLine('', null, {anim:false});
+      addLine('', null, {anim:false});
+      addLine('', null, {anim:false});
+      await sleep(1600);
+      musicStorm();
+    }
+
+    var it = seq[k];
+    var cls = (it.c === 'c-err' && Math.random() < 0.3) ? 'c-fatal' : it.c;
+
+    addLine(it.t, cls);
+
+    var d;
+    if(k < 12)           d = rand(90, 150);
+    else if(k < 55)      d = rand(50, 90);
+    else                 d = rand(42, 82);
+    await sleep(d);
+  }
+}
+
+/* ============================================================
+   警示图标 + 乱码
+============================================================ */
+var GIB = '█▀▄░▒▓■□▪▫◆◇●○※→←↑↓↔↕¤§¶†‡•‥…‰′″‹›«»¬±×÷▓▒░';
+
+function makeGibberish(){
+  var s = '';
+  var n = randInt(20,32);
+  for(var i=0;i<n;i++){
+    var r = Math.random();
+    if(r < 0.62)      s += GIB.charAt(randInt(0, GIB.length-1));
+    else if(r < 0.86) s += ' ';
+    else              s += '0x' + Math.floor(Math.random()*0xFFFF).toString(16).toUpperCase();
+  }
+  return s;
+}
+
+async function phaseAlarm(){
+  logEl.style.opacity = '0.25';
+  logEl.style.filter  = 'brightness(0.75)';
+
+  var gibBox = alarmEl.querySelector('.gib');
+  gibBox.innerHTML = '';
+  var lines = [];
+  for(var i=0;i<5;i++){
+    var d = document.createElement('div');
+    d.textContent = makeGibberish();
+    gibBox.appendChild(d);
+    lines.push(d);
+  }
+
+  alarmEl.classList.add('show');
+  musicAlarm();
+
+  await sleep(320);
+  for(var j=0;j<lines.length;j++){
+    lines[j].classList.add('show');
+    await sleep(160);
+  }
+  await sleep(2600);
+}
+
+/* ============================================================
+   粒子系统、星空与飞鸟
+============================================================ */
+var fxParticles = [];
+var stars = [];
+var birds = [];
+var whiteAlpha = 0;
+var whiteTarget = 0;
+
+function spawnBurst(x, y, hue, count, speedMin, speedMax, isUp){
+  if(fxParticles.length > 800) return;
+  for(var i=0;i<count;i++){
+    var ang;
+    if(isUp){
+      ang = -Math.PI/2 + (Math.random()-0.5)*Math.PI*1.4;
+    } else {
+      ang = Math.random()*Math.PI*2;
+    }
+    var sp = rand(speedMin, speedMax);
+    fxParticles.push({
+      x: x, y: y,
+      vx: Math.cos(ang)*sp,
+      vy: Math.sin(ang)*sp + (isUp ? -rand(1,2.5) : 0),
+      g: isUp ? rand(0.05,0.09) : rand(0.03,0.06),
+      life: 1,
+      decay: rand(0.012,0.022),
+      ch: pick(CHAR_POOL),
+      hue: hue + rand(-18,18),
+      lum: rand(55,88)
+    });
+  }
+}
+
+function startSpaceBackground() {
+  stars = [];
+  for (var i = 0; i < 250; i++) {
+    stars.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      r: rand(0.5, 2.2),
+      alpha: rand(0.2, 1),
+      speed: rand(0.05, 0.3)
+    });
+  }
+}
+
+function spawnBird(x, y, opt) {
+  opt = opt || {};
+  birds.push({
+    x: x, y: y,
+    vx: opt.vx != null ? opt.vx : rand(1.2, 2.8),
+    vy: opt.vy != null ? opt.vy : rand(-0.4, 0.4),
+    size: opt.size != null ? opt.size : rand(2, 5),
+    alpha: 1,
+    dying: false,
+    mode: 'free',
+    tx: 0, ty: 0
+  });
+}
+
+function drawSpace() {
+  for (var i = 0; i < stars.length; i++) {
+    var s = stars[i];
+    s.y += s.speed;
+    if (s.y > H) { s.y = 0; s.x = Math.random() * W; }
+    var twinkle = Math.sin(Date.now() * 0.003 + s.x) * 0.3 + 0.7;
+    ctx.fillStyle = 'rgba(255, 255, 255, ' + (s.alpha * twinkle) + ')';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawBirds() {
+  var now = Date.now();
+  for (var i = birds.length - 1; i >= 0; i--) {
+    var b = birds[i];
+
+    if (b.mode === 'gather' || b.mode === 'formation') {
+      var dx = b.tx - b.x;
+      var dy = b.ty - b.y;
+      var dist = Math.sqrt(dx*dx + dy*dy);
+      if (dist > 0.5) {
+        var spd = b.mode === 'formation' ? 0.6 : 0.5;
+        b.vx += (dx/dist) * spd;
+        b.vy += (dy/dist) * spd;
+        var damp = b.mode === 'formation' ? 0.88 : 0.90;
+        b.vx *= damp;
+        b.vy *= damp;
+      } else {
+        b.vx *= 0.5;
+        b.vy *= 0.5;
+      }
+    }
+
+    b.x += b.vx;
+    b.y += b.vy;
+
+    if (b.dying) {
+      b.alpha -= 0.03;
+      if (b.alpha <= 0) {
+        birds.splice(i, 1);
+        continue;
+      }
+    }
+
+    if (b.mode === 'free' && !b.dying && b.x > W + 50) {
+      b.x = -50;
+      b.y = rand(H * 0.1, H * 0.9);
+    }
+
+    var wingOffset = Math.sin(now * 0.01 + i * 1.5) * (b.mode === 'formation' ? 0.8 : 2.5);
+    var brightness = Math.round(255 - whiteAlpha * 195);
+    var col = 'rgba(' + brightness + ',' + brightness + ',' + brightness + ',';
+
+    ctx.beginPath();
+    ctx.moveTo(b.x - b.size, b.y - b.size + wingOffset);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(b.x + b.size, b.y - b.size + wingOffset);
+    ctx.strokeStyle = col + b.alpha + ')';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
+function drawParticles(){
+  if(fxParticles.length === 0) return;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold ' + fontPx + 'px Consolas, "Courier New", monospace';
+
+  for(var i=fxParticles.length-1;i>=0;i--){
+    var p = fxParticles[i];
+    p.vx *= 0.975;
+    p.vy = p.vy*0.975 + p.g;
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= p.decay;
+    if(p.life <= 0){ fxParticles.splice(i,1); continue; }
+    var a = Math.min(1, p.life*1.5);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'hsl(' + p.hue + ',100%,' + p.lum + '%)';
+    ctx.fillText(p.ch, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ============================================================
+   字符画文字（最初版本祝福语）
+============================================================ */
+var artChars = [];
+var artPtr = 0;
+var artActive = false;
+var artStartTime = 0;
+
+function goldColor(){ return 'hsl(' + randInt(38,50) + ',100%,' + randInt(62,80) + '%)'; }
+function redColor(){  var h = randInt(352,364); if(h>360) h-=360; return 'hsl(' + h + ',100%,' + randInt(55,72) + '%)'; }
+function warmColor(){ return 'hsl(' + randInt(45,56) + ',100%,' + randInt(72,92) + '%)'; }
+
+function fitFontSize(text, targetWidth, maxFontSize, fontFamily){
+  var off = document.createElement('canvas');
+  var octx = off.getContext('2d');
+  var base = 100;
+  octx.font = '900 ' + base + 'px ' + fontFamily;
+  var bw = octx.measureText(text).width;
+  if(bw < 1) return maxFontSize;
+  var size = base * targetWidth / bw;
+  if(size > maxFontSize) size = maxFontSize;
+  if(size < 10) size = 10;
+  return size;
+}
+
+function buildTextArt(opt){
+  var text       = opt.text;
+  var fontSize   = opt.fontSize;
+  var yCenter    = opt.yCenter;
+  var colorFn    = opt.colorFn;
+  var delayBase  = opt.delayBase;
+  var delayRange = opt.delayRange;
+  var charMode   = opt.charMode || 'heavy';
+  var fontFamily = opt.fontFamily || '"Microsoft YaHei","SimHei",sans-serif';
+  var targetCols = opt.targetCols || 80;
+  var pxRatio    = opt.pxRatio || 0.76;
+  var minPx      = opt.minPx || 8;
+
+  var off = document.createElement('canvas');
+  var octx = off.getContext('2d');
+  var fontStr = '900 ' + fontSize + 'px ' + fontFamily;
+
+  octx.font = fontStr;
+  var tw = Math.max(1, octx.measureText(text).width);
+  var th = fontSize * 1.2;
+
+  off.width  = Math.ceil(tw) + 40;
+  off.height = Math.ceil(th) + 40;
+
+  octx.font = fontStr;
+  octx.textBaseline = 'middle';
+  octx.textAlign = 'center';
+  octx.fillStyle = '#fff';
+  octx.fillText(text, off.width/2, off.height/2);
+
+  var data = octx.getImageData(0,0,off.width,off.height).data;
+
+  var step = tw / targetCols;
+  if(step < 4) step = 4;
+
+  var drawPx = step * pxRatio;
+  if(drawPx < minPx) drawPx = minPx;
+  if(drawPx > step * 0.88) drawPx = step * 0.88;
+
+  var cols = Math.ceil(off.width / step);
+  var rows = Math.ceil(off.height / step);
+
+  var chars = [];
+  for(var gy=0; gy<rows; gy++){
+    for(var gx=0; gx<cols; gx++){
+      var cx = gx * step + step/2;
+      var cy = gy * step + step/2;
+      var sx = Math.floor(cx);
+      var sy = Math.floor(cy);
+      if(sx < 0 || sx >= off.width || sy < 0 || sy >= off.height) continue;
+      var idx = (sy * off.width + sx) * 4;
+      if(data[idx+3] > 128){
+        chars.push({
+          cx: W/2 + cx - off.width/2,
+          cy: yCenter + cy - off.height/2,
+          ch: ' ',
+          color: '#fff',
+          delay: 0,
+          size: drawPx,
+          font: fontFamily,
+          rowKey: gy
+        });
+      }
+    }
+  }
+
+  if(charMode === 'idiom'){
+    var rowsMap = {};
+    for(var i=0;i<chars.length;i++){
+      var c = chars[i];
+      if(!rowsMap[c.rowKey]) rowsMap[c.rowKey] = [];
+      rowsMap[c.rowKey].push(c);
+    }
+    Object.keys(rowsMap).forEach(function(key){
+      var row = rowsMap[key];
+      row.sort(function(a,b){ return a.cx - b.cx; });
+      for(var g=0; g<row.length; g+=4){
+        var idiom = pick(IDIOMS);
+        var col = colorFn();
+        var dl = delayBase + Math.random()*delayRange;
+        for(var q=0; q<4 && g+q<row.length; q++){
+          var c2 = row[g+q];
+          c2.ch = idiom.charAt(q);
+          c2.color = col;
+          c2.delay = dl;
+        }
+      }
+    });
+  } else {
+    for(var j=0;j<chars.length;j++){
+      chars[j].ch = pickHeavyChar();
+      chars[j].color = colorFn();
+      chars[j].delay = delayBase + Math.random()*delayRange;
+    }
+  }
+
+  return chars;
+}
+
+function startBlessingArt(){
+  var fontHeavy = 'Consolas, "Microsoft YaHei", "SimHei", monospace';
+  var fontCJK   = '"Microsoft YaHei", "PingFang SC", "SimHei", sans-serif';
+
+  var h1 = fitFontSize('祝七9班全体师生', W * 0.62, H * 0.090, fontHeavy);
+  var h2 = fitFontSize('2027',          W * 0.50, H * 0.220, fontCJK);
+  var h3 = fitFontSize('元旦快乐',      W * 0.72, H * 0.280, fontCJK);
+
+  var y1 = H * 0.075;
+  var y2 = H * 0.240;
+  var y3 = H * 0.570;
+
+  artChars = [];
+
+  artChars = artChars.concat(buildTextArt({
+    text: '祝七9班全体师生',
+    fontSize: h1,
+    yCenter: y1,
+    colorFn: warmColor,
+    delayBase: 0.10,
+    delayRange: 0.90,
+    charMode: 'heavy',
+    fontFamily: fontHeavy,
+    targetCols: 88,
+    pxRatio: 0.78,
+    minPx: 6
+  }));
+
+  artChars = artChars.concat(buildTextArt({
+    text: '2027',
+    fontSize: h2,
+    yCenter: y2,
+    colorFn: goldColor,
+    delayBase: 0.95,
+    delayRange: 0.95,
+    charMode: 'idiom',
+    fontFamily: fontCJK,
+    targetCols: 48,
+    pxRatio: 0.76,
+    minPx: 10
+  }));
+
+  artChars = artChars.concat(buildTextArt({
+    text: '元旦快乐',
+    fontSize: h3,
+    yCenter: y3,
+    colorFn: redColor,
+    delayBase: 1.95,
+    delayRange: 1.15,
+    charMode: 'idiom',
+    fontFamily: fontCJK,
+    targetCols: 80,
+    pxRatio: 0.78,
+    minPx: 12
+  }));
+
+  artChars.sort(function(a,b){ return a.delay - b.delay; });
+  artPtr = 0;
+  artActive = true;
+  artStartTime = performance.now();
+}
+
+function updateArt(){
+  if(!artActive) return;
+  var now = (performance.now() - artStartTime) / 1000;
+  var drawn = 0;
+  var batch = [];
+
+  while(artPtr < artChars.length && artChars[artPtr].delay <= now && drawn < 400){
+    batch.push(artChars[artPtr]);
+    artPtr++;
+    drawn++;
+  }
+  if(batch.length === 0) return;
+
+  actx.textAlign = 'center';
+  actx.textBaseline = 'middle';
+
+  var groups = {};
+  for(var i=0;i<batch.length;i++){
+    var c = batch[i];
+    var key = c.size + '|' + c.font;
+    if(!groups[key]) groups[key] = [];
+    groups[key].push(c);
+  }
+  for(var k in groups){
+    var arr = groups[k];
+    actx.font = '900 ' + arr[0].size + 'px ' + arr[0].font;
+    for(var j=0;j<arr.length;j++){
+      var ch = arr[j];
+      actx.fillStyle = ch.color;
+      actx.fillText(ch.ch, ch.cx, ch.cy);
+    }
+  }
+}
+
+/* ============================================================
+   主渲染循环
+============================================================ */
+var hadParticles = false;
+function tick(){
+  requestAnimationFrame(tick);
+
+  if(whiteAlpha !== whiteTarget){
+    whiteAlpha += (whiteTarget - whiteAlpha) * 0.08;
+    if(Math.abs(whiteAlpha - whiteTarget) < 0.01) whiteAlpha = whiteTarget;
+  }
+
+  updateArt();
+
+  var has = fxParticles.length > 0;
+  var hasStars = stars.length > 0;
+  var hasBirds = birds.length > 0;
+  var hasWhite = whiteAlpha > 0.001;
+
+  if(has || hadParticles || hasStars || hasBirds || hasWhite){
+    ctx.clearRect(0,0,W,H);
+    if(hasStars) drawSpace();
+    if(has) drawParticles();
+    if(hasWhite){
+      ctx.fillStyle = 'rgba(255, 255, 255, ' + whiteAlpha + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+    if(hasBirds) drawBirds();
+    hadParticles = has || hasStars || hasBirds || hasWhite;
+  }
+}
+requestAnimationFrame(tick);
+
+/* ============================================================
+   烟花定时器
+============================================================ */
+var fwTimer = null;
+function startFireworksShow(){
+  if(fwTimer) return;
+  fwTimer = setInterval(function(){
+    if(document.hidden) return;
+    var n = randInt(1,2);
+    for(var i=0;i<n;i++){
+      (function(delay){
+        setTimeout(function(){
+          spawnBurst(
+            rand(W*0.08, W*0.92),
+            rand(H*0.06, H*0.45),
+            rand(35, 62),
+            randInt(22, 40),
+            2, 5.5, false
+          );
+          boomSound();
+        }, delay);
+      })(i * rand(100, 300));
+    }
+  }, 1100);
+}
+function stopFireworksShow(){
+  if(fwTimer){ clearInterval(fwTimer); fwTimer = null; }
+}
+
+/* ============================================================
+   鸟群汇聚到中心
+============================================================ */
+async function gatherAllBirdsToCenter(){
+  var cx = W / 2;
+  var cy = H / 2;
+  var spread = Math.min(W, H) * 0.08;
+  birds.forEach(function(b){
+    b.mode = 'gather';
+    b.tx = cx + rand(-spread, spread);
+    b.ty = cy + rand(-spread, spread);
+    b.dying = false;
+  });
+  for(var t=0; t<60; t++){
+    await sleep(100);
+    var allClose = true;
+    for(var i=0;i<birds.length;i++){
+      var b = birds[i];
+      var dx = b.tx - b.x;
+      var dy = b.ty - b.y;
+      if(dx*dx + dy*dy > 2500){ allClose = false; break; }
+    }
+    if(allClose) break;
+  }
+}
+
+/* ============================================================
+   鸟群阵型（“再见2026 你好2027”）
+============================================================ */
+function computeFormationPoints(text, yCenter, fontSize, fontFamily, targetCols){
+  var off = document.createElement('canvas');
+  var octx = off.getContext('2d');
+  var fontStr = '900 ' + fontSize + 'px ' + fontFamily;
+
+  octx.font = fontStr;
+  var tw = Math.max(1, octx.measureText(text).width);
+  var th = fontSize * 1.2;
+
+  off.width  = Math.ceil(tw) + 40;
+  off.height = Math.ceil(th) + 40;
+
+  octx.font = fontStr;
+  octx.textBaseline = 'middle';
+  octx.textAlign = 'center';
+  octx.fillStyle = '#fff';
+  octx.fillText(text, off.width/2, off.height/2);
+
+  var data = octx.getImageData(0,0,off.width,off.height).data;
+
+  var step = tw / targetCols;
+  if(step < 5) step = 5;
+
+  var cols = Math.ceil(off.width / step);
+  var rows = Math.ceil(off.height / step);
+
+  var points = [];
+  for(var gy=0; gy<rows; gy++){
+    for(var gx=0; gx<cols; gx++){
+      var cx = gx * step + step/2;
+      var cy = gy * step + step/2;
+      var sx = Math.floor(cx);
+      var sy = Math.floor(cy);
+      if(sx < 0 || sx >= off.width || sy < 0 || sy >= off.height) continue;
+      var idx = (sy * off.width + sx) * 4;
+      if(data[idx+3] > 128){
+        points.push({
+          x: W/2 + cx - off.width/2,
+          y: yCenter + cy - off.height/2
+        });
+      }
+    }
+  }
+  return points;
+}
+
+async function phaseFinalFormation(){
+  startBirdAudio();
+  birds.length = 0;
+
+  var fontCJK = '"Microsoft YaHei", "PingFang SC", "SimHei", sans-serif';
+  var line1 = '再见2026';
+  var line2 = '你好2027';
+
+  var targetW = W * 0.55;
+  var maxFS = H * 0.22;
+  var fs1 = fitFontSize(line1, targetW, maxFS, fontCJK);
+  var fs2 = fitFontSize(line2, targetW, maxFS, fontCJK);
+  var fontSize = Math.min(fs1, fs2);
+
+  var y1 = H * 0.32;
+  var y2 = H * 0.68;
+
+  var pts1 = computeFormationPoints(line1, y1, fontSize, fontCJK, 65);
+  var pts2 = computeFormationPoints(line2, y2, fontSize, fontCJK, 65);
+  var allPts = pts1.concat(pts2);
+
+  var needed = allPts.length;
+  for(var i=0;i<needed;i++){
+    var ang = Math.random() * Math.PI * 2;
+    var rad = Math.max(W, H) * rand(0.6, 1.0);
+    spawnBird(
+      W/2 + Math.cos(ang) * rad,
+      H/2 + Math.sin(ang) * rad,
+      { size: 4, vx: 0, vy: 0 }
+    );
+  }
+
+  for(var i=0;i<allPts.length && i<birds.length;i++){
+    birds[i].mode = 'formation';
+    birds[i].tx = allPts[i].x;
+    birds[i].ty = allPts[i].y;
+    birds[i].size = 4;
+  }
+
+  for(var t=0; t<100; t++){
+    await sleep(100);
+    var done = 0;
+    for(var i=0;i<birds.length;i++){
+      var b = birds[i];
+      var dx = b.tx - b.x;
+      var dy = b.ty - b.y;
+      if(dx*dx + dy*dy < 400) done++;
+    }
+    if(done >= birds.length * 0.9) break;
+  }
+
+  await sleep(3000);
+  stopBirdAudio(1500);
+}
+
+/* ============================================================
+   新终点：鸟飞 1.mp3 → 白屏 → 最初版本祝福语 → 鸟群组成再见/你好
+============================================================ */
+async function phaseNewYear(){
+  fxParticles = [];
+  artActive = false;
+  whiteAlpha = 0;
+  whiteTarget = 0;
+  actx.clearRect(0,0,W,H);
+
+  startSpaceBackground();
+  startBirdAudio();
+
+  /* 第一只鸟 */
+  spawnBird(W * 0.05, H * 0.5);
+  await sleep(600);
+
+  /* 鸟群逐渐增多（280 只） */
+  var totalBirds = 280;
+  for(var i=0;i<totalBirds;i++){
+    spawnBird(rand(-W * 0.1, W * 0.9), rand(H * 0.05, H * 0.95));
+    await sleep(rand(25, 50));
+  }
+
+  /* 自由飞行约 58 秒 */
+  await sleep(58000);
+
+  /* 汇聚到中心 */
+  await gatherAllBirdsToCenter();
+
+  /* 白屏 */
+  whiteTarget = 1;
+  await sleep(2000);
+
+  /* 鸟群飞散 */
+  birds.forEach(function(b){
+    b.mode = 'free';
+    var ang = Math.random() * Math.PI * 2;
+    b.vx = Math.cos(ang) * rand(10, 22);
+    b.vy = Math.sin(ang) * rand(10, 22);
+  });
+  await sleep(5000);
+
+  /* 鸟群淡出 */
+  birds.forEach(function(b){ b.dying = true; });
+  await sleep(3000);
+
+  /* 白屏淡出 */
+  whiteTarget = 0;
+  await sleep(3000);
+
+  /* 鸟飞阶段结束，停止 1.mp3 */
+  stopBirdAudio(2000);
+  await sleep(2000);
+
+  /* 最初版本祝福语：字符画三行 */
+  startBlessingArt();
+  startFireworksShow();
+
+  await sleep(30000);
+
+  /* 停止祝福与烟花 */
+  stopFireworksShow();
+  artActive = false;
+  actx.clearRect(0,0,W,H);
+  await sleep(1000);
+
+  /* 鸟群回来组成“再见2026 你好2027” */
+  await phaseFinalFormation();
+}
+
+/* ============================================================
+   终场：吸字母动画结束后不播放声音，直接进入鸟飞
+============================================================ */
+async function phaseFinale(){
+  musicTransition();
+  await sleep(1750);
+
+  alarmEl.classList.remove('show');
+  stopAlarm();
+  await sleep(450);
+
+  var yellowEls = [], redEls = [];
+  lineEls.forEach(function(el){
+    if(el.classList.contains('c-warn')) yellowEls.push(el);
+    else if(el.classList.contains('c-err') || el.classList.contains('c-fatal')) redEls.push(el);
+  });
+
+  var yList = shuffle(yellowEls).slice(0, 30);
+  var rList = shuffle(redEls).slice(0, 30);
+
+  var cx = W * 0.5;
+  var cy = H * 0.45;
+
+  logEl.style.transition = 'opacity .5s ease';
+  logEl.style.opacity = '1';
+  logEl.style.filter = 'none';
+
+  await sleep(80);
+
+  var flyers = [];
+  yList.forEach(function(el){ flyers.push(el); });
+  rList.forEach(function(el){ flyers.push(el); });
+  flyers = shuffle(flyers);
+
+  var selected = {};
+  flyers.forEach(function(el){ selected[el] = 1; });
+
+  lineEls.forEach(function(el){
+    if(!selected[el]){
+      el.style.transition = 'opacity .55s ease';
+      el.style.opacity = '0';
+    }
+  });
+
+  await sleep(120);
+
+  var maxEnd = 0;
+  flyers.forEach(function(el, i){
+    var r = el.getBoundingClientRect();
+    var dx = cx - (r.left + r.width  / 2);
+    var dy = cy - (r.top  + r.height / 2);
+    var dur = rand(0.78, 1.18);
+    var dly = i * 0.032 + rand(0, 0.05);
+    if(dly + dur > maxEnd) maxEnd = dly + dur;
+
+    el.style.transformOrigin = 'center center';
+    el.style.transition =
+      'transform ' + dur + 's cubic-bezier(.55,-0.28,.35,1),' +
+      'opacity '   + dur + 's ease';
+    el.style.transform =
+      'translate(' + dx + 'px,' + dy + 'px) scale(' + rand(0.08,0.16) + ') rotate(' + rand(-14,14) + 'deg)';
+
+    setTimeout(function(){ el.style.opacity = '0'; }, (dly + dur * 0.8) * 1000);
+  });
+
+  var gatherTimer = setInterval(function(){
+    for(var n = 0; n < 2; n++){
+      var ang = Math.random() * Math.PI * 2;
+      var rad = Math.max(W, H) * rand(0.42, 0.72);
+      var sp  = rad / 26;
+      fxParticles.push({
+        x: cx + Math.cos(ang) * rad,
+        y: cy + Math.sin(ang) * rad,
+        vx: -Math.cos(ang) * sp,
+        vy: -Math.sin(ang) * sp,
+        g: 0,
+        life: 1,
+        decay: rand(0.014, 0.020),
+        ch: pick(CHAR_POOL),
+        hue: rand(30, 55),
+        lum: rand(62, 90)
+      });
+    }
+  }, 55);
+
+  await sleep(maxEnd * 1000 + 120);
+  clearInterval(gatherTimer);
+
+  logInner.innerHTML = '';
+  lineEls.length = 0;
+  logEl.style.opacity = '0';
+
+  /* 吸字母动画结束：不播放爆开/烟花声，直接鸟飞 */
+  await sleep(300);
+  await phaseNewYear();
+}
+
+/* ============================================================
+   主流程
+============================================================ */
+async function run(){
+  await sleep(500);
+
+  musicScan();
+  await phaseDir();
+  stopScan();
+
+  await sleep(3400);
+
+  musicStorm();
+  await phaseStorm();
+  stopStorm();
+
+  await sleep(1900);
+
+  await phaseAlarm();
+
+  await phaseFinale();
+}
+
+/* ============================================================
+   启动
+============================================================ */
+var started = false;
+function start(){
+  if(started) return;
+  started = true;
+
+  audioInit();
+  tryResume();
+
+  run();
+}
+
+if(document.readyState === 'loading'){
+  document.addEventListener('DOMContentLoaded', function(){ setTimeout(start, 300); });
+} else {
+  setTimeout(start, 300);
+}
+
+})();
+</script>
+</body>
+</html>
