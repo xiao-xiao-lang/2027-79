@@ -43,6 +43,11 @@
   #artLayer{position:absolute;inset:0;z-index:3;pointer-events:none;}
   #fx{position:absolute;inset:0;z-index:4;pointer-events:none;}
 
+  #whiteout{
+    position:fixed;inset:0;z-index:20;background:#fff;
+    opacity:0;pointer-events:none;
+  }
+
   #alarm{
     position:absolute;inset:0;z-index:6;
     display:flex;flex-direction:column;align-items:center;justify-content:center;
@@ -96,6 +101,7 @@
   </div>
 </div>
 
+<div id="whiteout"></div>
 <div id="soundHint">轻触屏幕启用声音</div>
 
 <script>
@@ -112,12 +118,15 @@ var artCanvas = document.getElementById('artLayer');
 var actx      = artCanvas.getContext('2d');
 var canvas    = document.getElementById('fx');
 var ctx       = canvas.getContext('2d');
+var whiteout  = document.getElementById('whiteout');
 var soundHint = document.getElementById('soundHint');
 
 function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 function rand(a,b){ return a + Math.random()*(b-a); }
 function randInt(a,b){ return Math.floor(rand(a,b+1)); }
 function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+function easeOutCubic(t){ return 1 - Math.pow(1-t, 3); }
 function shuffle(a){
   var b = a.slice();
   for(var i=b.length-1;i>0;i--){
@@ -386,9 +395,27 @@ function boomSound(boost){
   tone({freq:90, dur:0.40, type:'sine', vol:0.10*b, to:40});
 }
 
-/* 1.mp3 鸟飞 / 全程背景音频 */
+/* 吸字母音效（附件版） */
+var absorbTimer = null;
+var absorbDrone = null;
+
+function musicAbsorb(){
+  absorbDrone = drone({freq:45, vol:0.08, dur:8, type:'sawtooth', lp:260});
+  if(absorbTimer) clearInterval(absorbTimer);
+  absorbTimer = setInterval(function(){
+    tone({freq: rand(260, 880), dur:0.06, type:'triangle', vol:0.035, to: rand(1200, 2400)});
+    tone({freq: rand(80, 180),  dur:0.09, type:'sawtooth', vol:0.04,  to: 38});
+  }, 75);
+}
+function stopAbsorbSound(){
+  if(absorbTimer){ clearInterval(absorbTimer); absorbTimer = null; }
+  if(absorbDrone){ absorbDrone.stop(); absorbDrone = null; }
+}
+
+/* 1.mp3 鸟飞 / 背景音频（不循环） */
 var birdAudio = null;
 var birdAudioPlaying = false;
+var birdAudioStarted = false;
 var birdFadeTimer = null;
 
 function fadeBirdAudioTo(target, ms){
@@ -413,10 +440,25 @@ function fadeBirdAudioTo(target, ms){
 }
 
 function startBirdAudio(){
+  if(birdAudioStarted) return;
+  birdAudioStarted = true;
+
   if(!birdAudio){
     birdAudio = new Audio('1.mp3');
-    birdAudio.loop = true;
+    birdAudio.loop = false;
+    birdAudio.addEventListener('ended', function(){
+      birdAudioPlaying = false;
+      /* 音乐播完后：不重播，烟花更响、更多 */
+      fireworksBoost = 1.8;
+      fireworksInterval = 350;
+      if(fwTimer){
+        clearInterval(fwTimer);
+        fwTimer = null;
+        startFireworksShow();
+      }
+    });
   }
+
   if(birdFadeTimer){ clearInterval(birdFadeTimer); birdFadeTimer = null; }
   try { birdAudio.currentTime = 0; } catch(e){}
   birdAudio.volume = 0;
@@ -549,7 +591,7 @@ function typeLine(text, cls, speed){
 }
 
 /* ============================================================
-   字符池：全部取自警告与报错文本
+   字符池：警告报错（用于字符画 heavy 模式）
 ============================================================ */
 var WARNINGS = [
   'WARNING: [W-0x01F4] Volume Shadow Copy provider timed out (30000 ms)',
@@ -628,6 +670,9 @@ var CHAR_POOL = (function(){
   });
   return arr;
 })();
+
+/* 圆形粒子字符池：用于烟花 */
+var PARTICLE_CHARS = '●○◉◎◍◌◐◑◒◓◔◕•∙'.split('');
 
 var HEAVY_SET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#@%&*$'.split('');
 var HEAVY_CHARS = CHAR_POOL.filter(function(c){ return HEAVY_SET.indexOf(c) >= 0; });
@@ -851,6 +896,127 @@ async function phaseAlarm(){
 }
 
 /* ============================================================
+   吸字母动画（附件版：圆形分散式向中心收拢）
+============================================================ */
+var absorbParticles = [];
+var absorbActive = false;
+var absorbProgress = 0;
+var absorbStartTime = 0;
+var ABSORB_DURATION = 4.6;
+
+function startAbsorbAnimation(){
+  absorbActive = true;
+  absorbStartTime = performance.now();
+  absorbProgress = 0;
+  absorbParticles = [];
+
+  musicAbsorb();
+
+  var texts = [];
+  lineEls.forEach(function(el){
+    var t = (el.textContent || '').trim();
+    if(t) texts.push(t);
+  });
+  if(texts.length === 0){
+    texts = WARNINGS.concat(ERRORS);
+  }
+
+  var count = 360;
+  for(var i=0;i<count;i++){
+    var srcLine = texts[i % texts.length];
+    var clean = srcLine.replace(/\s+/g,'');
+    var ch = clean.charAt(i % clean.length) || pick(CHAR_POOL);
+
+    var ang = rand(0, Math.PI*2);
+    var rad = rand(Math.min(W,H)*0.08, Math.max(W,H)*0.75);
+    absorbParticles.push({
+      ang: ang,
+      baseRad: rad,
+      swirl: rand(4.5, 9.5),
+      ch: ch,
+      size: rand(fontPx*0.8, fontPx*1.4),
+      color: Math.random()<0.45 ? '#ffd54a' : (Math.random()<0.5 ? '#5cf2ff' : '#ffffff'),
+      delay: rand(0, 1.1)
+    });
+  }
+
+  logEl.style.transition = 'opacity 1.4s ease, filter 1.4s ease';
+  logEl.style.opacity = '0.22';
+  logEl.style.filter = 'blur(2px)';
+  alarmEl.classList.remove('show');
+}
+
+function updateAbsorb(nowSec){
+  if(!absorbActive) return;
+  var elapsed = (performance.now() - absorbStartTime) / 1000;
+  absorbProgress = clamp(elapsed / ABSORB_DURATION, 0, 1);
+
+  var cx = W * 0.5, cy = H * 0.5;
+  var maxR = Math.max(W,H) * 0.8;
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  var coreR = 18 + easeOutCubic(absorbProgress) * Math.min(W,H) * 0.65;
+  var grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
+  grad.addColorStop(0, 'rgba(255,255,255,' + (0.55 + absorbProgress*0.45) + ')');
+  grad.addColorStop(0.22, 'rgba(140,240,255,' + (0.35 + absorbProgress*0.35) + ')');
+  grad.addColorStop(0.55, 'rgba(90,60,255,' + (0.18 * (1-absorbProgress*0.4)) + ')');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreR, 0, Math.PI*2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(elapsed * 4.2);
+  for(var rIdx=0; rIdx<4; rIdx++){
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.18 + rIdx*0.08) * absorbProgress + ')';
+    ctx.lineWidth = 2 + rIdx * 1.5;
+    var rr = coreR * (0.28 + rIdx * 0.16);
+    ctx.arc(0, 0, rr, rIdx*1.3, rIdx*1.3 + Math.PI*1.35);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  var aspect = W > H ? 1.15 : 0.85;
+  for(var i=0;i<absorbParticles.length;i++){
+    var p = absorbParticles[i];
+    if(elapsed < p.delay) continue;
+
+    var localT = clamp((elapsed - p.delay) / (ABSORB_DURATION - p.delay), 0, 1);
+    var pull = Math.pow(localT, 2.35);
+
+    var curRad = Math.max(3, p.baseRad * (1 - pull));
+    var curAng = p.ang + localT * p.swirl * (1 + pull * 3.5);
+
+    var x = cx + Math.cos(curAng) * curRad * aspect;
+    var y = cy + Math.sin(curAng) * curRad;
+
+    ctx.globalAlpha = clamp(1 - pull * 0.55, 0, 1);
+    ctx.fillStyle = p.color;
+    ctx.font = 'bold ' + Math.max(6, p.size * (1 - pull * 0.75)) + 'px Consolas, "Courier New", monospace';
+    ctx.fillText(p.ch, x, y);
+  }
+
+  ctx.globalAlpha = 1;
+  if(absorbProgress > 0.72){
+    var flash = (absorbProgress - 0.72) / 0.28;
+    flash = flash * flash;
+    var fg = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxR);
+    fg.addColorStop(0, 'rgba(255,255,255,' + (flash * 0.95) + ')');
+    fg.addColorStop(0.5, 'rgba(220,245,255,' + (flash * 0.85) + ')');
+    fg.addColorStop(1, 'rgba(255,255,255,' + (flash * 0.75) + ')');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0,0,W,H);
+  }
+  ctx.restore();
+}
+
+/* ============================================================
    粒子系统、星空与飞鸟
 ============================================================ */
 var fxParticles = [];
@@ -858,9 +1024,12 @@ var stars = [];
 var birds = [];
 var whiteAlpha = 0;
 var whiteTarget = 0;
+var whiteLerp = 0.08;
+var redBgAlpha = 0;
+var redBgTarget = 0;
 
 function spawnBurst(x, y, hue, count, speedMin, speedMax, isUp){
-  if(fxParticles.length > 800) return;
+  if(fxParticles.length > 900) return;
   for(var i=0;i<count;i++){
     var ang;
     if(isUp){
@@ -876,7 +1045,7 @@ function spawnBurst(x, y, hue, count, speedMin, speedMax, isUp){
       g: isUp ? rand(0.05,0.09) : rand(0.03,0.06),
       life: 1,
       decay: rand(0.012,0.022),
-      ch: pick(CHAR_POOL),
+      ch: pick(PARTICLE_CHARS),
       hue: hue + rand(-18,18),
       lum: rand(55,88)
     });
@@ -998,7 +1167,7 @@ function drawParticles(){
 }
 
 /* ============================================================
-   字符画文字（只保留“元旦快乐”四个大字）
+   字符画文字（只保留放大的“元旦快乐”）
 ============================================================ */
 var artChars = [];
 var artPtr = 0;
@@ -1126,7 +1295,7 @@ function startBlessingArt(){
 
   var fontCJK = '"Microsoft YaHei", "PingFang SC", "SimHei", sans-serif';
   var text = '元旦快乐';
-  var fontSize = fitFontSize(text, W * 0.88, H * 0.70, fontCJK);
+  var fontSize = fitFontSize(text, W * 0.90, H * 0.72, fontCJK);
   var yCenter = H * 0.5;
 
   artChars = [];
@@ -1192,9 +1361,17 @@ var hadParticles = false;
 function tick(){
   requestAnimationFrame(tick);
 
+  var now = performance.now();
+  var nowSec = now / 1000;
+
   if(whiteAlpha !== whiteTarget){
-    whiteAlpha += (whiteTarget - whiteAlpha) * 0.08;
+    whiteAlpha += (whiteTarget - whiteAlpha) * whiteLerp;
     if(Math.abs(whiteAlpha - whiteTarget) < 0.01) whiteAlpha = whiteTarget;
+  }
+
+  if(redBgAlpha !== redBgTarget){
+    redBgAlpha += (redBgTarget - redBgAlpha) * 0.02;
+    if(Math.abs(redBgAlpha - redBgTarget) < 0.005) redBgAlpha = redBgTarget;
   }
 
   updateArt();
@@ -1203,74 +1380,63 @@ function tick(){
   var hasStars = stars.length > 0;
   var hasBirds = birds.length > 0;
   var hasWhite = whiteAlpha > 0.001;
+  var hasRed = redBgAlpha > 0.001;
+  var hasAbsorb = absorbActive;
 
-  if(has || hadParticles || hasStars || hasBirds || hasWhite){
+  if(has || hadParticles || hasStars || hasBirds || hasWhite || hasRed || hasAbsorb){
     ctx.clearRect(0,0,W,H);
+
+    if(hasRed){
+      ctx.fillStyle = 'rgba(90, 0, 0, ' + redBgAlpha + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+
     if(hasStars) drawSpace();
     if(has) drawParticles();
+    if(hasAbsorb) updateAbsorb(nowSec);
     if(hasWhite){
       ctx.fillStyle = 'rgba(255, 255, 255, ' + whiteAlpha + ')';
       ctx.fillRect(0, 0, W, H);
     }
     if(hasBirds) drawBirds();
-    hadParticles = has || hasStars || hasBirds || hasWhite;
+
+    hadParticles = has || hasStars || hasBirds || hasWhite || hasRed || hasAbsorb;
   }
 }
 requestAnimationFrame(tick);
 
 /* ============================================================
-   烟花定时器（增强版）
+   烟花定时器（增强版，音乐结束后更强）
 ============================================================ */
 var fwTimer = null;
+var fireworksBoost = 1;
+var fireworksInterval = 650;
+
 function startFireworksShow(){
   if(fwTimer) return;
   fwTimer = setInterval(function(){
     if(document.hidden) return;
-    var n = randInt(2,3);
+    var boost = fireworksBoost;
+    var n = randInt(2,3) + (boost > 1 ? 1 : 0);
     for(var i=0;i<n;i++){
       (function(delay){
         setTimeout(function(){
+          var count = Math.round(randInt(26, 46) * (boost > 1 ? 1.3 : 1));
           spawnBurst(
             rand(W*0.08, W*0.92),
             rand(H*0.06, H*0.45),
             rand(35, 62),
-            randInt(26, 46),
+            count,
             2, 6.0, false
           );
-          boomSound(1.8);
+          boomSound(1.8 * boost);
         }, delay);
       })(i * rand(80, 220));
     }
-  }, 650);
+  }, fireworksInterval);
 }
 function stopFireworksShow(){
   if(fwTimer){ clearInterval(fwTimer); fwTimer = null; }
-}
-
-/* ============================================================
-   鸟群汇聚到中心
-============================================================ */
-async function gatherAllBirdsToCenter(){
-  var cx = W / 2;
-  var cy = H / 2;
-  var spread = Math.min(W, H) * 0.08;
-  birds.forEach(function(b){
-    b.mode = 'gather';
-    b.tx = cx + rand(-spread, spread);
-    b.ty = cy + rand(-spread, spread);
-    b.dying = false;
-  });
-  for(var t=0; t<60; t++){
-    await sleep(100);
-    var allClose = true;
-    for(var i=0;i<birds.length;i++){
-      var b = birds[i];
-      var dx = b.tx - b.x;
-      var dy = b.ty - b.y;
-      if(dx*dx + dy*dy > 2500){ allClose = false; break; }
-    }
-    if(allClose) break;
-  }
 }
 
 /* ============================================================
@@ -1323,6 +1489,8 @@ function computeFormationPoints(text, yCenter, fontSize, fontFamily, targetCols)
 }
 
 async function phaseFinalFormation(){
+  redBgTarget = 0.55;
+
   if(birdAudio){
     fadeBirdAudioTo(0.55, 1000);
   } else {
@@ -1379,83 +1547,70 @@ async function phaseFinalFormation(){
   }
 
   await sleep(3000);
-
-  /* 注意：不停止 1.mp3，让它继续循环播放到最后 */
 }
 
 /* ============================================================
-   新终点：鸟飞 1.mp3 → 白屏 → 放大版“元旦快乐” → 鸟群组成再见/你好
+   新终点：星空 → 鸟指数增长 → 元旦快乐 → 再见/你好
 ============================================================ */
 async function phaseNewYear(){
   fxParticles = [];
   artActive = false;
-  whiteAlpha = 0;
-  whiteTarget = 0;
+  redBgTarget = 0;
+  redBgAlpha = 0;
   actx.clearRect(0,0,W,H);
 
+  /* 星空背景 */
   startSpaceBackground();
+
+  /* 鸟从 1 只开始，指数增长到满屏 */
   startBirdAudio();
+  var birdStartTime = performance.now();
 
-  /* 第一只鸟 */
   spawnBird(W * 0.05, H * 0.5);
-  await sleep(600);
+  await sleep(1200);
 
-  /* 鸟群逐渐增多（280 只） */
-  var totalBirds = 280;
-  for(var i=0;i<totalBirds;i++){
-    spawnBird(rand(-W * 0.1, W * 0.9), rand(H * 0.05, H * 0.95));
-    await sleep(rand(25, 50));
+  var maxBirds = 320;
+  var current = 1;
+
+  while(current < maxBirds){
+    var wait = 2400 + 800 * (Math.log(current) / Math.log(2));
+    await sleep(wait);
+
+    var target = Math.min(maxBirds, current * 2);
+    var add = target - current;
+    for(var j=0;j<add;j++){
+      spawnBird(rand(-W * 0.1, W * 0.9), rand(H * 0.05, H * 0.95));
+    }
+    current = target;
   }
 
-  /* 自由飞行约 58 秒 */
-  await sleep(58000);
-
-  /* 汇聚到中心 */
-  await gatherAllBirdsToCenter();
-
-  /* 白屏 */
-  whiteTarget = 1;
-  await sleep(2000);
-
-  /* 鸟群飞散 */
-  birds.forEach(function(b){
-    b.mode = 'free';
-    var ang = Math.random() * Math.PI * 2;
-    b.vx = Math.cos(ang) * rand(10, 22);
-    b.vy = Math.sin(ang) * rand(10, 22);
-  });
-  await sleep(5000);
+  /* 自由飞行，总鸟飞阶段约 90 秒 */
+  var elapsed = performance.now() - birdStartTime;
+  if(elapsed < 90000){
+    await sleep(90000 - elapsed);
+  }
 
   /* 鸟群淡出 */
   birds.forEach(function(b){ b.dying = true; });
   await sleep(3000);
 
-  /* 白屏淡出 */
-  whiteTarget = 0;
-  await sleep(3000);
-
-  /* 1.mp3 声音变淡，但继续播放 */
-  fadeBirdAudioTo(0.22, 1500);
-  await sleep(1500);
-
-  /* 只显示放大的“元旦快乐”，同时增强烟花声音 */
+  /* 放大的“元旦快乐” + 增强烟花 */
   startBlessingArt();
   startFireworksShow();
 
   await sleep(30000);
 
-  /* 停止祝福与烟花，但 1.mp3 继续循环 */
   stopFireworksShow();
   artActive = false;
   actx.clearRect(0,0,W,H);
   await sleep(1000);
 
-  /* 鸟群回来组成“再见2026 你好2027”，1.mp3 继续播放到最后 */
+  /* 鸟群回来组成“再见2026 你好2027”，背景慢慢变红 */
   await phaseFinalFormation();
 }
 
 /* ============================================================
-   终场：吸字母动画结束后不播放声音，直接进入鸟飞
+   终场：大警告 → 附件版吸字母 → 白屏 → 鸟飞
 ============================================================ */
 async function phaseFinale(){
   musicTransition();
@@ -1465,89 +1620,29 @@ async function phaseFinale(){
   stopAlarm();
   await sleep(450);
 
-  var yellowEls = [], redEls = [];
-  lineEls.forEach(function(el){
-    if(el.classList.contains('c-warn')) yellowEls.push(el);
-    else if(el.classList.contains('c-err') || el.classList.contains('c-fatal')) redEls.push(el);
-  });
+  /* 使用附件版吸字母动画（圆形分散式向中心收拢） */
+  startAbsorbAnimation();
 
-  var yList = shuffle(yellowEls).slice(0, 30);
-  var rList = shuffle(redEls).slice(0, 30);
+  /* 等待吸字母动画完成（含最后 flash 阶段） */
+  await sleep((ABSORB_DURATION + 0.2) * 1000);
 
-  var cx = W * 0.5;
-  var cy = H * 0.45;
+  /* 白屏出现 */
+  whiteout.style.transition = 'none';
+  whiteout.style.opacity = '1';
+  await sleep(50);
 
-  logEl.style.transition = 'opacity .5s ease';
-  logEl.style.opacity = '1';
-  logEl.style.filter = 'none';
+  /* 3 秒内渐渐变淡回正常 */
+  whiteout.style.transition = 'opacity 3s ease';
+  whiteout.style.opacity = '0';
 
-  await sleep(80);
-
-  var flyers = [];
-  yList.forEach(function(el){ flyers.push(el); });
-  rList.forEach(function(el){ flyers.push(el); });
-  flyers = shuffle(flyers);
-
-  var selected = {};
-  flyers.forEach(function(el){ selected[el] = 1; });
-
-  lineEls.forEach(function(el){
-    if(!selected[el]){
-      el.style.transition = 'opacity .55s ease';
-      el.style.opacity = '0';
-    }
-  });
-
-  await sleep(120);
-
-  var maxEnd = 0;
-  flyers.forEach(function(el, i){
-    var r = el.getBoundingClientRect();
-    var dx = cx - (r.left + r.width  / 2);
-    var dy = cy - (r.top  + r.height / 2);
-    var dur = rand(0.78, 1.18);
-    var dly = i * 0.032 + rand(0, 0.05);
-    if(dly + dur > maxEnd) maxEnd = dly + dur;
-
-    el.style.transformOrigin = 'center center';
-    el.style.transition =
-      'transform ' + dur + 's cubic-bezier(.55,-0.28,.35,1),' +
-      'opacity '   + dur + 's ease';
-    el.style.transform =
-      'translate(' + dx + 'px,' + dy + 'px) scale(' + rand(0.08,0.16) + ') rotate(' + rand(-14,14) + 'deg)';
-
-    setTimeout(function(){ el.style.opacity = '0'; }, (dly + dur * 0.8) * 1000);
-  });
-
-  var gatherTimer = setInterval(function(){
-    for(var n = 0; n < 2; n++){
-      var ang = Math.random() * Math.PI * 2;
-      var rad = Math.max(W, H) * rand(0.42, 0.72);
-      var sp  = rad / 26;
-      fxParticles.push({
-        x: cx + Math.cos(ang) * rad,
-        y: cy + Math.sin(ang) * rad,
-        vx: -Math.cos(ang) * sp,
-        vy: -Math.sin(ang) * sp,
-        g: 0,
-        life: 1,
-        decay: rand(0.014, 0.020),
-        ch: pick(CHAR_POOL),
-        hue: rand(30, 55),
-        lum: rand(62, 90)
-      });
-    }
-  }, 55);
-
-  await sleep(maxEnd * 1000 + 120);
-  clearInterval(gatherTimer);
-
-  logInner.innerHTML = '';
-  lineEls.length = 0;
+  /* 同时清理吸字母、停止音效、隐藏日志 */
+  absorbActive = false;
+  ctx.clearRect(0,0,W,H);
   logEl.style.opacity = '0';
+  stopAbsorbSound();
 
-  /* 吸字母动画结束：不播放爆开/烟花声，直接鸟飞 */
-  await sleep(300);
+  await sleep(3000);
+
   await phaseNewYear();
 }
 
